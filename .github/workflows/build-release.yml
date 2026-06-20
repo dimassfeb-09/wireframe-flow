@@ -1,0 +1,63 @@
+name: CI/CD Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - development
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify Web App Build
+        run: bun run build
+
+      - name: Get Extension Version
+        id: get_version
+        run: |
+          VERSION=$(node -e "console.log(require('./chrome-extension/manifest.json').version)")
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Package Chrome Extension
+        run: |
+          cd chrome-extension
+          zip -r ../wireframeflow-extension.zip .
+          cd ..
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wireframeflow-extension-v${{ steps.get_version.outputs.version }}
+          path: wireframeflow-extension.zip
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="v${{ steps.get_version.outputs.version }}-${{ github.run_number }}"
+          echo "Creating release for tag $TAG_NAME"
+          gh release create "$TAG_NAME" wireframeflow-extension.zip \
+            --title "Release $TAG_NAME" \
+            --notes "Automated build of WireframeFlow extension from main branch." \
+            --draft=false \
+            --prerelease=false
